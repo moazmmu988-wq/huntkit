@@ -47,6 +47,22 @@ class Response:
         return self.text[:limit]
 
 
+def cert_error_text(exc: BaseException) -> str:
+    """Return a message when this exception is a TLS certificate problem, else ''."""
+    reason = getattr(exc, "reason", exc)
+    if isinstance(reason, ssl.SSLError):
+        return "%s: %s" % (type(reason).__name__, reason)
+    if isinstance(reason, ssl.CertificateError):
+        return "certificate error: %s" % reason
+    text = str(reason) or str(exc)
+    low = text.lower()
+    if ("certificate_verify_failed" in low or "certificate verify failed" in low
+            or "self signed certificate" in low or "self-signed certificate" in low
+            or "hostname mismatch" in low or "certificate has expired" in low):
+        return text
+    return ""
+
+
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         return None
@@ -60,6 +76,7 @@ class HttpClient:
         self.timeout = timeout
         self.count = 0
         self.blocked = 0
+        self.tls_relaxed: set[str] = set()
         self.user_agent = (
             "huntkit/1.0 (bug bounty research; researcher: %s)" % self.handle
         )
@@ -108,12 +125,19 @@ class HttpClient:
             return Response(url=url, status=exc.code,
                             headers={k.lower(): v for k, v in raw.items()},
                             body=body, elapsed=time.monotonic() - started)
+        except urllib.error.URLError as exc:
+            tls = cert_error_text(exc)
+            return Response(url=url,
+                            error=("TLS: %s" % tls) if tls else "%s: %s" % (type(exc).__name__, exc),
+                            elapsed=time.monotonic() - started, tls_error=tls)
         except ssl.SSLError as exc:
             return Response(url=url, error="TLS: %s" % exc, elapsed=time.monotonic() - started,
                             tls_error=str(exc))
         except Exception as exc:
-            return Response(url=url, error="%s: %s" % (type(exc).__name__, exc),
-                            elapsed=time.monotonic() - started)
+            tls = cert_error_text(exc)
+            return Response(url=url,
+                            error=("TLS: %s" % tls) if tls else "%s: %s" % (type(exc).__name__, exc),
+                            elapsed=time.monotonic() - started, tls_error=tls)
 
     def request(self, url: str, method: str = "GET", headers: dict | None = None,
                 data: bytes | None = None, follow: bool = True, timeout: float | None = None,
@@ -128,11 +152,18 @@ class HttpClient:
             host = urllib.parse.urlsplit(current).hostname or ""
             self.limiter.wait(host)
             self.count += 1
-            last = self._once(current, method, hdrs, data, timeout, verify)
-            if last.tls_error and verify:
-                self.count += 1
-                last = self._once(current, method, hdrs, data, timeout, False)
-                last.tls_error = last.tls_error or "certificate rejected"
+            use_verify = verify and host not in self.tls_relaxed
+            last = self._once(current, method, hdrs, data, timeout, use_verify)
+            if last.tls_error:
+                # The host is alive, its certificate is not trusted. Keep the host and
+                # remember it so later requests to it do not repeat the failed handshake.
+                self.tls_relaxed.add(host)
+                if use_verify:
+                    reason = last.tls_error
+                    self.count += 1
+                    retry = self._once(current, method, hdrs, data, timeout, False)
+                    retry.tls_error = retry.tls_error or reason
+                    last = retry
             location = last.header("location")
             if follow and last.status in (301, 302, 303, 307, 308) and location:
                 nxt = urllib.parse.urljoin(current, location)

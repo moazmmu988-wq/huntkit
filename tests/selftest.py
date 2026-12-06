@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import ssl
 import subprocess
 import sys
 import tempfile
@@ -95,6 +96,119 @@ class Handler(BaseHTTPRequestHandler):
         self._send(404, "not found")
 
 
+# Self-signed certificate for 127.0.0.1, generated for this test only (expires 2036).
+# It exists so the TLS case can prove huntkit keeps a host whose certificate is invalid.
+SELFSIGNED_CERT = """-----BEGIN CERTIFICATE-----
+MIIDGjCCAgKgAwIBAgIUZohMg8KzB7/Bv9FvNVkKECgPa4AwDQYJKoZIhvcNAQEL
+BQAwFDESMBAGA1UEAwwJMTI3LjAuMC4xMB4XDTI2MTIwNjIyMDgyN1oXDTM2MTIw
+MzIyMDgyN1owFDESMBAGA1UEAwwJMTI3LjAuMC4xMIIBIjANBgkqhkiG9w0BAQEF
+AAOCAQ8AMIIBCgKCAQEA44b2pMZiCXcJg7rUz6/SvCgux7IeVmxEQTy+9RFH4IFr
+xX9Rwbyqo1Nev8sSWKITGDf2CmsMXTVWeFs/vOUkFjMd4hagCkTQlXT8Rv1GeK/k
+gnDtWrR5gtSOJH8OmWHw2Rwz6ughbfpXewUpjydIVgX7g4Q9J2mEimLQMT2yps/v
+Maheo/Ww2WiWCQArMJExZEqKh99ajIuUiJdv2/xILm5a0FD9PZ2S7kAmfscgUmyl
+QCWtBJfMYGsFpFc9RlapmvNruPXH+XzO90ff1T3O/wXnHN5tU4neEClZas0gZdoY
+jydJqbJbyDRe3bBBzE6v+DHoybozkIqU5mdNC41mJQIDAQABo2QwYjAdBgNVHQ4E
+FgQUpoKQbwpR6ZJBMDBs+fTLxy5CR6EwHwYDVR0jBBgwFoAUpoKQbwpR6ZJBMDBs
++fTLxy5CR6EwDwYDVR0TAQH/BAUwAwEB/zAPBgNVHREECDAGhwR/AAABMA0GCSqG
+SIb3DQEBCwUAA4IBAQCstMZRlxmuBx0LZnGUUZukh+/RvjfK9ZwR73kMOV9xAiNK
+IVWQ35BAAlB2ggxXE+/BtnB//nRHpN2KXRKWnT70gpQ5hTMqFxYvZlgrieyHOrXN
+3aWRPTTIF4RcXgfiD3iH6M9sa5Yhfcsr1hET4TcWM++ZYbyTPCI5eTGEjzA5FR9p
+dyyyv9E4sXsod0hinDkZOs6Gkgee6mEtSXWXqPRswhO+Wj18JztVbsffIR6n69HM
++TcT2Kaf4vXnCKAcnsMkYs4IcGEwT8a4n6+XakQse/grHEtUwbUSjrXnsbTSQXAc
+j7xTs21g/z7tpZtxbxGmDL2JwEwrnRGwNcm3Kav2
+-----END CERTIFICATE-----"""
+
+SELFSIGNED_KEY = """-----BEGIN PRIVATE KEY-----
+MIIEvwIBADANBgkqhkiG9w0BAQEFAASCBKkwggSlAgEAAoIBAQDjhvakxmIJdwmD
+utTPr9K8KC7Hsh5WbERBPL71EUfggWvFf1HBvKqjU16/yxJYohMYN/YKawxdNVZ4
+Wz+85SQWMx3iFqAKRNCVdPxG/UZ4r+SCcO1atHmC1I4kfw6ZYfDZHDPq6CFt+ld7
+BSmPJ0hWBfuDhD0naYSKYtAxPbKmz+8xqF6j9bDZaJYJACswkTFkSoqH31qMi5SI
+l2/b/EgublrQUP09nZLuQCZ+xyBSbKVAJa0El8xgawWkVz1GVqma82u49cf5fM73
+R9/VPc7/Becc3m1Tid4QKVlqzSBl2hiPJ0mpslvINF7dsEHMTq/4MejJujOQipTm
+Z00LjWYlAgMBAAECggEAKnNeZjzbQr/SZyD/HqbDzzZCECEj9uTpUTCnwiqQugr7
+lBQeqWJthd6CsY8OY7oNjPm37patbmCKuxbvS+uGsZuk6i9lebUAI7p5bTdJJDBR
+FqNCLae5ehb1VEreavCykpdn+l6ICjBojPvYFqzyGpawKAgOruFJiNZJ2L4VrHiK
+LDRjar2JkkEHp7546KqRoyqvFTuKpIbtyP9Uelyi767+FHseoBRWUxdkv5HMjR2r
+u1GV2RZ8Nd4DpsQkazN9RCOABnTOzSr4ov1+K8sWsSPB/R6tuZN41I5rHM3ttRkR
+i4WTLhN4pJJ0mip2HnyjUdulgqonKdGZz1f304F8MQKBgQD0L5C7Vjsr4NmMCIYi
+ts9PNC1IkATsinYloeA1Lw1WXIvn+ZmtuECiKfu3fTVxvI6PAaRR68zgmq/ohYzQ
+aI0U9b4nbB5OHDPgLg1GDaGppxlPVLU16NRKdH6MQg8ReerUp6Y1NNEV++jCU7iA
+wJ+syfYXO6DXBij283mQ3vzoTQKBgQDuiRFwLJkBEL+nwzFxgA9Hc9OOaKVDqa2f
+ufuQ8KOsBYlDsMO+oFcko1x2JW6hw35pIbNb5ja6D9yvVZXsX1VaUwRAUAxoij7Q
+aHqhn/jM3zIGnIFMmWIFda7uzJ8PyjiiSKWMAsNMLsc3Zy48MdhoYyayTQvUZvDf
+KBSUOlrhOQKBgQDB47riZbgaQTG8VVBc5Bd8ZovGYETopZDmlMB4umG2v0l/6tsx
+62m22es7aTo0k2oG92DIg5lshqdC1DhZi4rqp65TkzAFCbPPQAHeLBi/oyUfrr0s
+jzFx5UpOiG16jPn/3RbGjKew8xOAqgWIhmrDQqIbFIfD9Oo2HGHcvJLIyQKBgQC/
+r2RVCXG2+neZX/FGrUsZ90klopBUDHGa7sDrG4XbgeNpgw36DS2aIrD1vGToF4po
+/4z7p8eIw6BrQdKlzYJwgE/lQq6F/7o0jhEl+sDcGexAhdod7RBpJMX73nFgJfhW
+6RwnpDy+5sRukDsGYmPulucM139PI54jJjlLWI2ZeQKBgQCboJalIkDJmb4nkTE6
+lc/oXGQDE0GiPB3evfk3F5yawXzHbMSyUXndRLI7kEwtL1p4VdIAmJKXZ5fsD5zU
+tcgmgMegBtL6Y0kNiL5INV5GpASm1RYFQO5TG7bR7Fz5dad5+HiGajYpmcyQerLX
+hioP0E6bwv5snYdDINhx5VOBbQ==
+-----END PRIVATE KEY-----"""
+
+
+def tls_case() -> list[str]:
+    """A self-signed HTTPS host must be reported as live, with a certificate finding."""
+    tmp = Path(tempfile.mkdtemp(prefix="huntkit-tls-"))
+    cert_path = tmp / "cert.pem"
+    key_path = tmp / "key.pem"
+    cert_path.write_text(SELFSIGNED_CERT, encoding="utf-8")
+    key_path.write_text(SELFSIGNED_KEY, encoding="utf-8")
+
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    ctx.load_cert_chain(str(cert_path), str(key_path))
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    server.socket = ctx.wrap_socket(server.socket, server_side=True)
+    port = server.server_address[1]
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    print("\nself-signed HTTPS server on 127.0.0.1:{}".format(port))
+
+    home = Path(tempfile.mkdtemp(prefix="huntkit-tls-home-"))
+    env = dict(os.environ, HUNTKIT_HOME=str(home), PYTHONPATH=str(ROOT))
+    target = "127.0.0.1:{}".format(port)
+
+    def cli(*args):
+        proc = subprocess.run([sys.executable, "-m", "huntkit", *args], cwd=str(ROOT),
+                              env=env, capture_output=True, text=True, timeout=600)
+        out = (proc.stdout or "") + (proc.stderr or "")
+        if proc.returncode != 0:
+            raise SystemExit("tls case failed ({}) : {}\n{}".format(proc.returncode, " ".join(args), out))
+        return out
+
+    cli("init", "--handle", "selftest-researcher")
+    cli("scope", "add", "127.0.0.1", "--allow-private")
+    out = cli("run", "--target", target, "--no-open", "--rate", "40")
+    print(out.strip()[-1400:])
+
+    run_dir = sorted((home / "runs").iterdir())[-1]
+    data = json.loads((run_dir / "run.json").read_text(encoding="utf-8"))
+    findings = data.get("findings") or []
+    meta = data.get("run") or {}
+    hosts = meta.get("hosts") or []
+    stages = {st["stage"]: st for st in (meta.get("stages") or [])}
+    checks = [f["check"] for f in findings]
+    report = (run_dir / "report.html").read_text(encoding="utf-8")
+
+    results = {
+        "tls host kept alive": bool(hosts) and int(hosts[0].get("status") or 0) == 200,
+        "tls probe says live": "1 live" in str(stages.get("probe", {}).get("detail", "")),
+        "tls certificate finding": "tls-invalid" in checks,
+        "tls scheme is https": bool(hosts) and hosts[0].get("scheme") == "https",
+        "tls host in report": "127.0.0.1" in report,
+    }
+    server.shutdown()
+    failures = []
+    print("--- tls case ---")
+    for name, ok in results.items():
+        print("{:<28} {}".format(name, "PASS" if ok else "FAIL"))
+        if not ok:
+            failures.append(name)
+    shutil.rmtree(home, ignore_errors=True)
+    shutil.rmtree(tmp, ignore_errors=True)
+    return failures
+
+
 def main() -> int:
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     port = server.server_address[1]
@@ -152,6 +266,7 @@ def main() -> int:
         print("  %-9s %-9s %s  %s" % (f["id"], f["severity"], f["title"][:60], f["url"]))
 
     server.shutdown()
+    failures += tls_case()
     if failures:
         print("\nFAILED: %s" % ", ".join(failures))
         print("run dir kept: %s" % run_dir)
