@@ -65,7 +65,7 @@ huntkit serve                         # سيرفر محلي للتقرير، hun
 
 | المرحلة | بايثون بس | لو الأداة متثبتة |
 |---|---|---|
-| سب-دومينات | crt.sh + DNS وردلست | subfinder |
+| سب-دومينات | certspotter + crt.sh + DNS وردلست | subfinder |
 | أصول حية | GET على https و http | httpx |
 | بورتات | سوكيت على ~25 بورت | naabu أو nmap |
 | زحف | crawler بسيط | katana |

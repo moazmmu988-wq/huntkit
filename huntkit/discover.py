@@ -150,6 +150,23 @@ def crt_sh(domain: str) -> list:
     return dedupe(out)
 
 
+def certspotter(domain: str) -> list:
+    """Passive source that stays up when crt.sh is overloaded."""
+    out = []
+    try:
+        rows = _public_json("https://api.certspotter.com/v1/issuances?domain=%s"
+                            "&include_subdomains=true&expand=dns_names"
+                            % urllib.parse.quote(domain))
+        for row in rows if isinstance(rows, list) else []:
+            for name in row.get("dns_names") or []:
+                name = str(name).strip().lower().lstrip("*.")
+                if name.endswith(domain) and " " not in name:
+                    out.append(name)
+    except Exception as exc:
+        log("  certspotter lookup failed: %s" % exc)
+    return dedupe(out)
+
+
 def dns_bruteforce(domain: str, words: list[str], concurrency: int = 12) -> list:
     found = []
 
@@ -185,7 +202,8 @@ def enum_subdomains(scope: Scope, target: str, concurrency: int, external=None) 
         hosts += external.run_subfinder(target)
         log("  subfinder: %d names" % (len(hosts) - 1))
     else:
-        log("  subfinder not installed - using crt.sh + DNS wordlist")
+        log("  subfinder not installed - using certificate transparency + DNS wordlist")
+        hosts += certspotter(target)
         hosts += crt_sh(target)
         words = load_words(SUBDOMAIN_WORDLIST)
         if words:
