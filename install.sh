@@ -23,7 +23,7 @@ chmod 755 "$BIN/huntkit"
 echo "Installed: $BIN/huntkit"
 echo "Project files: $DIR"
 echo
-python3 -m huntkit --version || true
+PYTHONPATH="$DIR" python3 -m huntkit --version || true
 echo
 echo "Next:"
 echo "  huntkit init --handle YOUR-HANDLE"
